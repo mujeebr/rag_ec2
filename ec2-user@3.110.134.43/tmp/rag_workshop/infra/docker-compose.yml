@@ -1,0 +1,73 @@
+# Production-style compose for EC2.
+# Redis: AWS ElastiCache (set REDIS_URL in .env — no Redis container here).
+
+services:
+  chroma:
+    image: chromadb/chroma:0.6.3
+    restart: unless-stopped
+    environment:
+      - IS_PERSISTENT=TRUE
+      - PERSIST_DIRECTORY=/chroma/chroma
+      - ANONYMIZED_TELEMETRY=FALSE
+    volumes:
+      - chroma_data:/chroma/chroma
+    ports:
+      - "127.0.0.1:8000:8000"
+
+  app:
+    build:
+      context: ..
+      dockerfile: infra/Dockerfile.app
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      CHROMA_HOST: chroma
+      CHROMA_PORT: 8000
+    depends_on:
+      - chroma
+    ports:
+      - "127.0.0.1:8501:8501"
+    volumes:
+      - app_data:/app/data
+
+  nginx:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      - app
+
+  ingest:
+    profiles: ["ingest"]
+    build:
+      context: ..
+      dockerfile: infra/Dockerfile.ingest
+    env_file:
+      - .env
+    environment:
+      CHROMA_HOST: chroma
+      CHROMA_PORT: 8000
+    depends_on:
+      - chroma
+    volumes:
+      - ../mydocs:/mydocs:ro
+      - app_data:/app/data
+    entrypoint: ["python", "scripts/ingest.py"]
+
+volumes:
+  chroma_data:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: /var/lib/rag/chroma
+  app_data:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: /var/lib/rag/app
